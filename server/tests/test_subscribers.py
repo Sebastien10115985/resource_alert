@@ -49,6 +49,31 @@ class SubscriberStoreTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.add_subscriber({"name": "x", "webhook": "x", "channel": "telegram"})
 
+    def test_config_code_bind_isolation(self):
+        a = self.store.add_subscriber({"name": "甲", "webhook": ""}, allow_empty_webhook=True)
+        b = self.store.add_subscriber({"name": "乙", "webhook": ""}, allow_empty_webhook=True)
+        ca = self.store.get_subscriber(a)["config_code"]
+        cb = self.store.get_subscriber(b)["config_code"]
+        self.assertTrue(ca.startswith("RA-") and cb.startswith("RA-"))
+        self.assertNotEqual(ca, cb)
+        # 甲用甲的码绑定，只改到甲自己的记录
+        self.assertTrue(self.store.bind_by_code(ca, {"webhook": "https://a/send", "secret": "SEC_a"}))
+        self.assertEqual(self.store.get_subscriber(a)["webhook"], "https://a/send")
+        self.assertEqual(self.store.get_subscriber(b)["webhook"], "")
+        # 无效码查不到
+        self.assertIsNone(self.store.get_subscriber_by_code("RA-INVALID"))
+        # 解绑清空凭证但保留码
+        self.assertTrue(self.store.unbind_by_code(ca))
+        row = self.store.get_subscriber(a)
+        self.assertEqual(row["webhook"], "")
+        self.assertEqual(row["enabled"], 0)
+        self.assertEqual(row["config_code"], ca)
+        # 换码后旧码失效
+        new_code = self.store.regenerate_config_code(a)
+        self.assertNotEqual(new_code, ca)
+        self.assertIsNone(self.store.get_subscriber_by_code(ca))
+        self.assertIsNotNone(self.store.get_subscriber_by_code(new_code))
+
 
 class NotifierTest(unittest.TestCase):
     def setUp(self):

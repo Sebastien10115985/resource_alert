@@ -230,6 +230,43 @@ HMAC-SHA256 + Base64 + URL 编码，拼 `timestamp`/`sign`），无需自己改�
 
 对应回归测试：`python -m unittest tests.test_subscribers -v`（覆盖 CRUD、分类过滤、独立去重、测试消息关键词）。
 
+### 方案 D：客户在手机 App 自助配置（配置码绑定，公网可用）
+
+客户不必把 Webhook/SEC 发给你，也不必你来代填——后台给每个客户发一个**配置码**，
+客户在 App「我的 → 推送设置」输入即可自己绑定、修改、测试、暂停。
+
+**运营流程**
+1. 后台「推送客户」→「+ 新增客户」，只填客户名称和备注，Webhook 留空 → 保存后系统会生成配置码（`RA-` 开头）。
+2. 点表格里配置码即可复制，发给客户（钉钉私聊/邮件均可）。
+3. 客户在 App 输入配置码 → 验证通过后填自己的 Webhook 与加签 SEC → 保存 → 点「测试推送」确认群里收到。
+4. 客户只能读写**自己那一条**订阅，看不到也改不了别人；配置码泄露时可后台点「换码」作废旧码。
+
+**客户专属 API**（`api/portal.py`，配置码走 `X-Config-Code` 请求头，不进 URL 日志）
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET | `/api/portal/me` | 查自己的脱敏配置 |
+| PUT | `/api/portal/me` | 改自己的配置，webhook/secret 留空=保留原值 |
+| POST | `/api/portal/test` | 发一条测试消息 |
+| DELETE | `/api/portal/me` | 解绑（清空凭证并停用，保留配置码可重绑） |
+
+**密钥落点与加密**
+- Webhook/SEC 最终存在服务端 `data/listings.db`（已 gitignore），App 不留存明文密钥。
+- App 端配置码用 **Android Keystore AES-GCM** 加密后存 SharedPreferences（见 `SecureStore.kt`），
+  密钥材料不导出；`allowBackup=false` 且排除该 pref 文件，防备份导出。
+
+**公网部署必须 HTTPS**（当前 App 已默认禁明文 HTTP，仅 10.0.2.2/127.0.0.1/localhost 调试放行）
+- 用 Caddy/Nginx 反代 Uvicorn 并配证书，例如 Caddy：
+  ```
+  api.example.com {
+      reverse_proxy 127.0.0.1:8000
+  }
+  ```
+- App 的 `local.properties` 里 `api.base.url=https://api.example.com` 指向域名；
+  不要用公网裸 IP + HTTP，否则配置码和密钥会被中间人嗅探。
+- 后台 `/admin` 与 `/api/admin/*` 目前无鉴权，**公网暴露前必须加口令或 IP 白名单**，
+  否则任何人都能改所有客户配置。客户侧 `/api/portal/*` 只用配置码隔离，不涉及后台数据。
+
 ## 定时任务落地（注意用 venv 的解释器）
 
 - **WorkBuddy 定时任务（推荐）**：建一条每天 07:30 的 recurring 自动化，prompt 里写清楚用 venv：

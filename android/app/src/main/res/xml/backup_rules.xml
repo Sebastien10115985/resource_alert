@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- 配置码密文不参与备份：Keystore 密钥本来也不可迁移，备份密文无意义且有泄露面 -->
+    <exclude domain="sharedpref" path="resource_alert_secure.xml" />
+</full-backup-content>

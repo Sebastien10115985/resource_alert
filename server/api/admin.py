@@ -177,7 +177,9 @@ def _mask(s: str) -> str:
 
 
 def _sub_view(s: dict) -> dict:
-    """展示用：webhook/secret 脱敏，避免把完整凭证回显到前端。"""
+    """展示用：webhook/secret 脱敏，避免把完整凭证回显到前端。
+    config_code 明文返回——它是发给客户绑定的凭证，管理员必须能看到/复制。
+    """
     d = dict(s)
     d["webhook_masked"] = _mask(d.get("webhook"))
     d["secret_masked"] = _mask(d.get("secret"))
@@ -197,10 +199,21 @@ def admin_subscribers():
 @router.post("/api/admin/subscribers")
 def admin_add_subscriber(body: dict):
     try:
-        sid = _store().add_subscriber(body)
+        # 管理员可先建客户拿配置码，webhook 留空由客户在 App 自助填
+        sid = _store().add_subscriber(body, allow_empty_webhook=True)
+        sub = _store().get_subscriber(sid)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return {"id": sid, "ok": True}
+    return {"id": sid, "config_code": sub["config_code"], "ok": True}
+
+
+@router.post("/api/admin/subscribers/{sid}/regenerate-code")
+def admin_regenerate_code(sid: str):
+    try:
+        code = _store().regenerate_config_code(sid)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return {"config_code": code, "ok": True}
 
 
 @router.put("/api/admin/subscribers/{sid}")
@@ -373,8 +386,8 @@ a:hover{text-decoration:underline}
       <button class="primary" onclick="openSub()">+ 新增客户</button>
       <button onclick="loadSubs()">刷新</button>
     </div>
-    <table><thead><tr><th>客户</th><th>通道</th><th>Webhook / Key</th><th>加签密钥</th><th>分类</th><th>关键词</th><th>状态</th><th>备注</th><th>操作</th></tr></thead><tbody id="tb-subs"></tbody></table>
-    <p class="muted" style="margin-top:12px">修改客户信息后，推送在当日 <code>run_daily.py</code> 执行时生效；「测试」不受当日去重限制，立即发送一条含关键词的测试消息。</p>
+    <table><thead><tr><th>客户</th><th>配置码</th><th>通道</th><th>Webhook / Key</th><th>加签密钥</th><th>分类</th><th>关键词</th><th>状态</th><th>备注</th><th>操作</th></tr></thead><tbody id="tb-subs"></tbody></table>
+    <p class="muted" style="margin-top:12px">配置码发给客户，客户在 App「我的 → 推送设置」输入即可自助绑定，无需你代填密钥；客户只能改自己那条。修改后当日 <code>run_daily.py</code> 执行时生效；「测试」立即发一条含关键词的测试消息。</p>
   </div>
 </section>
 </div>
@@ -488,16 +501,29 @@ async function loadSubs(){
     const d = await api('/api/admin/subscribers');
     subCache = {}; d.items.forEach(x=>subCache[x.id]=x);
     $('tb-subs').innerHTML = d.items.map(x=>'<tr>'+
-      '<td>'+esc(x.name)+'</td><td>'+esc(x.channel)+'</td>'+
-      '<td class="limit" title="'+esc(x.webhook_masked)+'">'+esc(x.webhook_masked)+'</td>'+
+      '<td>'+esc(x.name)+'</td>'+
+      '<td><code style="font-size:12px;cursor:pointer" title="点击复制" onclick="copyText(\''+esc(x.config_code)+'\')">'+esc(x.config_code||'—')+'</code></td>'+
+      '<td>'+esc(x.channel)+'</td>'+
+      '<td class="limit" title="'+esc(x.webhook_masked)+'">'+esc(x.webhook_masked||'—')+'</td>'+
       '<td>'+esc(x.secret_masked||'—')+'</td><td>'+esc(x.categories)+'</td><td>'+esc(x.keyword)+'</td>'+
       '<td>'+(x.enabled?'<span class="tag tag-bc">启用</span>':'<span class="tag">停用</span>')+'</td>'+
       '<td class="limit">'+esc(x.note||'—')+'</td>'+
       '<td><button onclick="editSub(\''+esc(x.id)+'\')">编辑</button> '+
+      '<button onclick="regenCode(\''+esc(x.id)+'\')">换码</button> '+
       '<button onclick="testSub(\''+esc(x.id)+'\')">测试</button> '+
       '<button onclick="toggleSub(\''+esc(x.id)+'\','+(!x.enabled)+')">'+(x.enabled?'停用':'启用')+'</button> '+
-      '<button onclick="delSub(\''+esc(x.id)+'\')">删除</button></td></tr>').join('') || '<tr><td colspan="9" class="empty">暂无客户，点击「+ 新增客户」</td></tr>';
-  }catch(e){ $('tb-subs').innerHTML='<tr><td colspan="9" class="empty">加载失败：'+esc(e.message)+'</td></tr>'; }
+      '<button onclick="delSub(\''+esc(x.id)+'\')">删除</button></td></tr>').join('') || '<tr><td colspan="10" class="empty">暂无客户，点击「+ 新增客户」</td></tr>';
+  }catch(e){ $('tb-subs').innerHTML='<tr><td colspan="10" class="empty">加载失败：'+esc(e.message)+'</td></tr>'; }
+}
+function copyText(s){
+  if(navigator.clipboard) navigator.clipboard.writeText(s).then(()=>alert('配置码已复制：'+s));
+  else prompt('复制配置码：',s);
+}
+async function regenCode(id){
+  if(!confirm('重置后旧配置码立即失效，客户需在 App 重新输入新码。继续？')) return;
+  try{ const r=await apiSend('/api/admin/subscribers/'+encodeURIComponent(id)+'/regenerate-code','POST');
+    alert('新配置码：'+r.config_code+'\n请发给客户'); loadSubs(); }
+  catch(e){ alert('重置失败：'+e.message); }
 }
 function subChannelHint(){
   const c=$('s-channel').value;

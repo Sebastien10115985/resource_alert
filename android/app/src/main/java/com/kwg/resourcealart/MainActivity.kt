@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Update
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -26,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kwg.resourcealart.ui.screen.ChangesScreen
 import com.kwg.resourcealart.ui.screen.DailyScreen
 import com.kwg.resourcealart.ui.screen.ProfileScreen
+import com.kwg.resourcealart.ui.screen.PushConfigScreen
 import com.kwg.resourcealart.ui.theme.ResourceAlertTheme
 import com.kwg.resourcealart.viewmodel.MainViewModel
 
@@ -53,6 +55,7 @@ private fun AppRoot(vm: MainViewModel) {
         NavItem("我的", Icons.Filled.Person),
     )
     var selectedIndex by remember { mutableIntStateOf(0) }
+    var showPushConfig by remember { mutableStateOf(false) }
 
     Scaffold(
         bottomBar = {
@@ -72,7 +75,14 @@ private fun AppRoot(vm: MainViewModel) {
             when (selectedIndex) {
                 0 -> DailyScreen(state.daily, state.loading, state.error)
                 1 -> ChangesScreen(state.changes)
-                2 -> ProfileScreen(onRefresh = { vm.refresh() })
+                2 -> if (showPushConfig) {
+                    PushConfigScreen(onBack = { showPushConfig = false })
+                } else {
+                    ProfileScreen(
+                        onRefresh = { vm.refresh() },
+                        onPushConfig = { showPushConfig = true },
+                    )
+                }
             }
         }
     }
