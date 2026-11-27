@@ -163,7 +163,7 @@ python rescore.py             # 全量重算 + 回写 + 重排当日推荐
 判定规则集中在 `collectors/filter.py` 的 `RESULT_PATTERNS` / `RESULT_URL_PATTERNS`，发现新的结果公示话术往里加即可。存量数据在切换时已清理（删除 109 条已成交及其变更记录）。
 
 ## 推送配置（可选）
-M1 默认 `push.enabled: false`。要启用，二选一：
+当前 `push.enabled: true`。要启用，二选一：
 - 在 `config.yaml` 的 `channels` 填 Webhook/sendkey；**或**
 - 用环境变量（推荐，避免密钥入库）：
   - `WECOM_BOT_WEBHOOK`（企业微信机器人）
@@ -206,6 +206,29 @@ HMAC-SHA256 + Base64 + URL 编码，拼 `timestamp`/`sign`），无需自己改�
 > `build_daily_markdown` 的标题已固定带小写 `resource`，普通关键词场景无需改动；
 > 若你设的是别的词，把它加进标题即可。只勾「加签」则无此限制。
 > `_post_json` 会读响应体的 `errcode`，HTTP 200 但业务失败也会记为推送失败。
+
+### 方案 C：多客户订阅（后台可视化配置，推荐运营使用）
+
+上面的环境变量是**所有者全局通道**。要给多个客户各自推送，不用改代码、不用改配置，在
+`http://127.0.0.1:8000/admin` 的「推送客户」页新增即可。数据存 `data/listings.db` 的
+`subscribers` 表（已在 `.gitignore`，不会进 Git）。
+
+- 每个客户独立配置：`name / channel(dingtalk|wecom|serverchan) / webhook / secret / categories(B,C) / keyword / enabled`。
+- **独立去重**：数据库中 `push_log.channel` 记为 `sub:<id>`，与全局通道互不干扰，
+  每个客户每天最多收 1 条；某客户失败不影响其他客户。
+- **分类过滤**：`categories=B` 只收企业类（含 BC 双推），`C` 只收个人类，`B,C` 全收。
+- **密钥安全**：列表 API 只返回脱敏串；编辑时 Webhook/密钥留空表示保留原值，不会明文回显。
+- **测试**：点「测试」立即发一条含关键词（`resource`）的测试消息，不受当日去重限制，
+  用 response 的 `ok` 判断是否到达；若返回 false，看服务端日志里的 `errcode`（常见为签名或关键词不匹配）。
+
+客户接入步骤：客户在自己的钉钉群建自定义机器人（安全设置勾「加签」，关键词填 `resource`）
+→ 拿到 Webhook 和 `SEC` 开头的 secret → 你在后台「+ 新增客户」填入 → 点「测试」确认群里收到。
+`run_daily.py` 每次执行都会读取启用中的订阅者一并推送，**不限于 07:30**；07:30 只是定时器的触发时间。
+
+> 安全提醒：Webhook URL 本身就是凭证，泄露即可向群里推消息。后台 `/admin` 目前无鉴权，
+> 仅限本机/内网使用；公网部署前需加访问口令或 IP 白名单。
+
+对应回归测试：`python -m unittest tests.test_subscribers -v`（覆盖 CRUD、分类过滤、独立去重、测试消息关键词）。
 
 ## 定时任务落地（注意用 venv 的解释器）
 

@@ -9,9 +9,11 @@ import sqlite3
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, HTTPException
 from fastapi.responses import HTMLResponse
 from common import load_config, ROOT
+from db.store import Store
+from pipeline.notifier import send_test_message
 
 router = APIRouter()
 _cfg = load_config()
@@ -160,6 +162,82 @@ def admin_changes(limit: int = Query(default=100, ge=1, le=1000)):
     return {"items": [dict(r) for r in rows]}
 
 
+# ---------------- 多客户订阅者 ----------------
+def _store() -> Store:
+    return Store(DB_PATH)
+
+
+def _mask(s: str) -> str:
+    s = str(s or "")
+    if not s:
+        return ""
+    if len(s) <= 8:
+        return s[:2] + "***"
+    return s[:6] + "***" + s[-4:]
+
+
+def _sub_view(s: dict) -> dict:
+    """展示用：webhook/secret 脱敏，避免把完整凭证回显到前端。"""
+    d = dict(s)
+    d["webhook_masked"] = _mask(d.get("webhook"))
+    d["secret_masked"] = _mask(d.get("secret"))
+    d["has_webhook"] = bool(d.get("webhook"))
+    d["has_secret"] = bool(d.get("secret"))
+    d["enabled"] = bool(d.get("enabled"))
+    d.pop("webhook", None)
+    d.pop("secret", None)
+    return d
+
+
+@router.get("/api/admin/subscribers")
+def admin_subscribers():
+    return {"items": [_sub_view(x) for x in _store().list_subscribers()]}
+
+
+@router.post("/api/admin/subscribers")
+def admin_add_subscriber(body: dict):
+    try:
+        sid = _store().add_subscriber(body)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"id": sid, "ok": True}
+
+
+@router.put("/api/admin/subscribers/{sid}")
+def admin_update_subscriber(sid: str, body: dict):
+    # 前端留空的 secret 表示保留原值，不覆盖已配置密钥
+    if not str(body.get("secret") or "").strip():
+        body.pop("secret", None)
+    if not str(body.get("webhook") or "").strip():
+        body.pop("webhook", None)
+    if not _store().update_subscriber(sid, body):
+        raise HTTPException(status_code=404, detail="订阅者不存在")
+    return {"ok": True}
+
+
+@router.delete("/api/admin/subscribers/{sid}")
+def admin_delete_subscriber(sid: str):
+    if not _store().delete_subscriber(sid):
+        raise HTTPException(status_code=404, detail="订阅者不存在")
+    return {"ok": True}
+
+
+@router.post("/api/admin/subscribers/{sid}/enabled")
+def admin_toggle_subscriber(sid: str, enabled: bool = Query(default=True)):
+    if not _store().update_subscriber(sid, {"enabled": 1 if enabled else 0}):
+        raise HTTPException(status_code=404, detail="订阅者不存在")
+    return {"ok": True}
+
+
+@router.post("/api/admin/subscribers/{sid}/test")
+def admin_test_subscriber(sid: str):
+    sub = _store().get_subscriber(sid)
+    if not sub:
+        raise HTTPException(status_code=404, detail="订阅者不存在")
+    ok = send_test_message(sub)
+    return {"ok": ok}
+
+
 ADMIN_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -248,6 +326,7 @@ a:hover{text-decoration:underline}
   <button data-tab="listings" onclick="switchTab('listings')">标的库</button>
   <button data-tab="recommend" onclick="switchTab('recommend')">每日优选</button>
   <button data-tab="changes" onclick="switchTab('changes')">变更记录</button>
+  <button data-tab="subscribers" onclick="switchTab('subscribers')">推送客户</button>
 </div>
 
 <section class="panel active" id="panel-overview">
@@ -286,6 +365,18 @@ a:hover{text-decoration:underline}
     <table><thead><tr><th>时间</th><th>标的</th><th>字段</th><th>原值</th><th>新值</th></tr></thead><tbody id="tb-changes"></tbody></table>
   </div>
 </section>
+
+<section class="panel" id="panel-subscribers">
+  <div class="card">
+    <div class="filters">
+      <span class="muted">每客户独立 Webhook / 密钥 / 分类；密钥脱敏显示，留空即保留原值</span>
+      <button class="primary" onclick="openSub()">+ 新增客户</button>
+      <button onclick="loadSubs()">刷新</button>
+    </div>
+    <table><thead><tr><th>客户</th><th>通道</th><th>Webhook / Key</th><th>加签密钥</th><th>分类</th><th>关键词</th><th>状态</th><th>备注</th><th>操作</th></tr></thead><tbody id="tb-subs"></tbody></table>
+    <p class="muted" style="margin-top:12px">修改客户信息后，推送在当日 <code>run_daily.py</code> 执行时生效；「测试」不受当日去重限制，立即发送一条含关键词的测试消息。</p>
+  </div>
+</section>
 </div>
 
 <div class="modal" id="modal" onclick="if(event.target===this)closeModal()">
@@ -294,6 +385,23 @@ a:hover{text-decoration:underline}
     <div class="dims" id="m-dims"></div>
     <div class="kv" id="m-kv"></div>
     <h3>评分理由</h3><div class="reasons" id="m-reasons"></div>
+  </div>
+</div>
+
+<div class="modal" id="modal-sub" onclick="if(event.target===this)closeSub()">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="s-title">新增推送客户</h2><button onclick="closeSub()">关闭</button></div>
+    <div class="kv" style="grid-template-columns:120px 1fr">
+      <div class="k">客户名称 *</div><div class="v"><input id="s-name" placeholder="如：XX集团钉钉群" style="width:100%"></div>
+      <div class="k">通道</div><div class="v"><select id="s-channel" style="width:100%" onchange="subChannelHint()"><option value="dingtalk">钉钉机器人</option><option value="wecom">企业微信机器人</option><option value="serverchan">Server酱 Turbo</option></select></div>
+      <div class="k">Webhook / Key *</div><div class="v"><input id="s-webhook" placeholder="钉钉/企微填完整 Webhook URL；Server酱填 SendKey" style="width:100%"><div class="muted" id="s-whint" style="font-size:12px;margin-top:4px"></div></div>
+      <div class="k">加签密钥</div><div class="v"><input id="s-secret" placeholder="钉钉 SEC 开头；留空表示不启用加签 / 保留原值" style="width:100%"></div>
+      <div class="k">推送分类</div><div class="v"><select id="s-cats" style="width:100%"><option value="B,C">B + C 全部</option><option value="B">仅企业类 B（含双推）</option><option value="C">仅个人类 C（含双推）</option></select></div>
+      <div class="k">关键词</div><div class="v"><input id="s-keyword" value="resource" style="width:100%"><div class="muted" style="font-size:12px;margin-top:4px">钉钉自定义关键词；正文会包含它，默认 resource</div></div>
+      <div class="k">备注</div><div class="v"><input id="s-note" style="width:100%"></div>
+      <div class="k">启用</div><div class="v"><input type="checkbox" id="s-enabled" checked></div>
+    </div>
+    <div style="text-align:right"><button class="primary" onclick="saveSub()">保存</button></div>
   </div>
 </div>
 
@@ -308,7 +416,7 @@ function cut(s,n=46){ s=String(s??''); return s.length>n ? '<span title="'+esc(s
 function catTag(c){ return c==='B' ? '<span class="tag tag-b">企业 B</span>' : (c==='C' ? '<span class="tag tag-c">个人 C</span>' : (c==='BC' ? '<span class="tag tag-bc">双推 BC</span>' : '<span class="muted">—</span>')); }
 function scoreHtml(s){ const n=Number(s)||0; const cls=n>=80?'high':(n>=60?'mid':'low'); return '<span class="score '+cls+'">'+n+'</span>'; }
 function switchTab(t){ document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===t)); document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active',p.id==='panel-'+t)); }
-function loadAll(){ loadOverview(); loadListings(1); loadRecommend(); loadChanges(); }
+function loadAll(){ loadOverview(); loadListings(1); loadRecommend(); loadChanges(); loadSubs(); }
 
 async function loadOverview(){
   try{
@@ -364,6 +472,80 @@ async function loadChanges(){
     const d = await api('/api/admin/changes?limit=100');
     $('tb-changes').innerHTML = d.items.map(x=>'<tr><td>'+date(x.changed_at)+'</td><td class="limit">'+cut(x.title)+'</td><td>'+esc(x.field)+'</td><td>'+cut(String(x.old??'—'),30)+'</td><td>'+cut(String(x.new??'—'),30)+'</td></tr>').join('') || '<tr><td colspan="5" class="empty">暂无变更</td></tr>';
   }catch(e){ $('tb-changes').innerHTML='<tr><td colspan="5" class="empty">加载失败</td></tr>'; }
+}
+
+// ---------------- 推送客户 ----------------
+let subCache = {}, editingSubId = '';
+async function apiSend(p, method, body){
+  const opt = {method: method||'GET'};
+  if(body !== undefined){ opt.headers={'Content-Type':'application/json'}; opt.body=JSON.stringify(body); }
+  const r = await fetch(p, opt);
+  if(!r.ok){ let msg=r.statusText; try{ const j=await r.json(); msg=j.detail||msg; }catch(e){} throw new Error(msg); }
+  return r.json();
+}
+async function loadSubs(){
+  try{
+    const d = await api('/api/admin/subscribers');
+    subCache = {}; d.items.forEach(x=>subCache[x.id]=x);
+    $('tb-subs').innerHTML = d.items.map(x=>'<tr>'+
+      '<td>'+esc(x.name)+'</td><td>'+esc(x.channel)+'</td>'+
+      '<td class="limit" title="'+esc(x.webhook_masked)+'">'+esc(x.webhook_masked)+'</td>'+
+      '<td>'+esc(x.secret_masked||'—')+'</td><td>'+esc(x.categories)+'</td><td>'+esc(x.keyword)+'</td>'+
+      '<td>'+(x.enabled?'<span class="tag tag-bc">启用</span>':'<span class="tag">停用</span>')+'</td>'+
+      '<td class="limit">'+esc(x.note||'—')+'</td>'+
+      '<td><button onclick="editSub(\''+esc(x.id)+'\')">编辑</button> '+
+      '<button onclick="testSub(\''+esc(x.id)+'\')">测试</button> '+
+      '<button onclick="toggleSub(\''+esc(x.id)+'\','+(!x.enabled)+')">'+(x.enabled?'停用':'启用')+'</button> '+
+      '<button onclick="delSub(\''+esc(x.id)+'\')">删除</button></td></tr>').join('') || '<tr><td colspan="9" class="empty">暂无客户，点击「+ 新增客户」</td></tr>';
+  }catch(e){ $('tb-subs').innerHTML='<tr><td colspan="9" class="empty">加载失败：'+esc(e.message)+'</td></tr>'; }
+}
+function subChannelHint(){
+  const c=$('s-channel').value;
+  $('s-whint').textContent = c==='serverchan' ? 'Server酱 Turbo：填 SCT 开头的 SendKey（不要带 .send 后缀）' : '填完整的机器人 Webhook URL（含 access_token）';
+}
+function openSub(id){
+  editingSubId = id||'';
+  const x = id ? subCache[id] : null;
+  $('s-title').textContent = x ? '编辑推送客户' : '新增推送客户';
+  $('s-name').value = x?x.name:'';
+  $('s-channel').value = x?x.channel:'dingtalk';
+  $('s-webhook').value = '';
+  $('s-webhook').placeholder = x && x.has_webhook ? ('留空保留原值：'+x.webhook_masked) : '钉钉/企微填完整 Webhook URL；Server酱填 SendKey';
+  $('s-secret').value = '';
+  $('s-secret').placeholder = x && x.has_secret ? ('留空保留原值：'+x.secret_masked) : '钉钉 SEC 开头；留空表示不启用加签';
+  $('s-cats').value = x?x.categories:'B,C';
+  $('s-keyword').value = x?x.keyword:'resource';
+  $('s-note').value = x?x.note:'';
+  $('s-enabled').checked = x?x.enabled:true;
+  subChannelHint();
+  $('modal-sub').classList.add('show');
+}
+function closeSub(){ $('modal-sub').classList.remove('show'); }
+async function saveSub(){
+  const body = {name:$('s-name').value, channel:$('s-channel').value,
+    categories:$('s-cats').value, keyword:$('s-keyword').value,
+    note:$('s-note').value, enabled:$('s-enabled').checked};
+  const wh=$('s-webhook').value.trim(), sec=$('s-secret').value.trim();
+  if(wh) body.webhook=wh;
+  if(sec) body.secret=sec;
+  try{
+    if(editingSubId) await apiSend('/api/admin/subscribers/'+encodeURIComponent(editingSubId),'PUT',body);
+    else await apiSend('/api/admin/subscribers','POST',body);
+    closeSub(); loadSubs(); alert('已保存');
+  }catch(e){ alert('保存失败：'+e.message); }
+}
+async function testSub(id){
+  try{ const r=await apiSend('/api/admin/subscribers/'+encodeURIComponent(id)+'/test','POST'); alert(r.ok?'测试消息已发送，请查看钉钉/企微群':'发送失败，请检查 Webhook/加签/关键词，并看服务端日志'); }
+  catch(e){ alert('测试失败：'+e.message); }
+}
+async function toggleSub(id, enabled){
+  try{ await apiSend('/api/admin/subscribers/'+encodeURIComponent(id)+'/enabled?enabled='+enabled,'POST'); loadSubs(); }
+  catch(e){ alert('操作失败：'+e.message); }
+}
+async function delSub(id){
+  if(!confirm('确定删除这个客户？')) return;
+  try{ await apiSend('/api/admin/subscribers/'+encodeURIComponent(id),'DELETE'); loadSubs(); }
+  catch(e){ alert('删除失败：'+e.message); }
 }
 
 async function showDetail(id){

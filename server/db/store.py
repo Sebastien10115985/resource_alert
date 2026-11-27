@@ -4,6 +4,7 @@ import os
 import sys
 import sqlite3
 import json
+import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import Listing, now_iso, ROOT
@@ -50,6 +51,21 @@ CREATE TABLE IF NOT EXISTS push_log (
 CREATE TABLE IF NOT EXISTS sources (
     name TEXT PRIMARY KEY, last_run TEXT, status TEXT, item_count INTEGER
 );
+
+-- 多客户订阅者：每个客户一个机器人通道，独立 webhook/密钥/分类偏好
+CREATE TABLE IF NOT EXISTS subscribers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT 'dingtalk',   -- dingtalk / wecom / serverchan
+    webhook TEXT NOT NULL DEFAULT '',
+    secret TEXT NOT NULL DEFAULT '',            -- 钉钉加签 SEC（明文存本地 db，不进 Git）
+    categories TEXT NOT NULL DEFAULT 'B,C',     -- 允许值 B / C / B,C
+    keyword TEXT NOT NULL DEFAULT 'resource',   -- 钉钉自定义关键词，正文必须包含
+    enabled INTEGER NOT NULL DEFAULT 1,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT, updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_subscribers_enabled ON subscribers(enabled);
 """
 
 # 参与变更检测的字段
@@ -218,3 +234,77 @@ class Store:
             (date, channel, status, detail[:500]),
         )
         self.conn.commit()
+
+    # ---------- 多客户订阅者 ----------
+    SUB_FIELDS = ("name", "channel", "webhook", "secret", "categories",
+                  "keyword", "enabled", "note")
+
+    @staticmethod
+    def _norm_sub(data: dict) -> dict:
+        """规范化订阅者输入；抛 ValueError 表示字段不合法。"""
+        d = dict(data)
+        d["name"] = str(d.get("name") or "").strip()
+        if not d["name"]:
+            raise ValueError("客户名称不能为空")
+        d["channel"] = str(d.get("channel") or "dingtalk").strip().lower()
+        if d["channel"] not in ("dingtalk", "wecom", "serverchan"):
+            raise ValueError("channel 只能是 dingtalk / wecom / serverchan")
+        # serverchan 没有 webhook/secret，用 webhook 字段存 sendkey
+        d["webhook"] = str(d.get("webhook") or "").strip()
+        d["secret"] = str(d.get("secret") or "").strip()
+        if not d["webhook"]:
+            raise ValueError("webhook（Server酱为 sendkey）不能为空")
+        cats = d.get("categories", "B,C")
+        if isinstance(cats, (list, tuple)):
+            cats = ",".join(str(x) for x in cats)
+        cats = str(cats or "B,C").upper().replace("，", ",")
+        parts = [x.strip() for x in cats.split(",") if x.strip() in ("B", "C")]
+        d["categories"] = ",".join(dict.fromkeys(parts)) or "B,C"
+        d["keyword"] = str(d.get("keyword") or "resource").strip() or "resource"
+        d["enabled"] = 1 if d.get("enabled", True) else 0
+        d["note"] = str(d.get("note") or "").strip()
+        return d
+
+    def list_subscribers(self, enabled_only: bool = False) -> list:
+        sql = "SELECT * FROM subscribers"
+        if enabled_only:
+            sql += " WHERE enabled=1"
+        sql += " ORDER BY created_at, id"
+        return [dict(r) for r in self.conn.execute(sql).fetchall()]
+
+    def get_subscriber(self, sid: str):
+        r = self.conn.execute("SELECT * FROM subscribers WHERE id=?", (sid,)).fetchone()
+        return dict(r) if r else None
+
+    def add_subscriber(self, data: dict) -> str:
+        d = self._norm_sub(data)
+        sid = uuid.uuid4().hex[:12]
+        now = now_iso()
+        self.conn.execute(
+            "INSERT INTO subscribers (id,name,channel,webhook,secret,categories,keyword,enabled,note,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (sid, d["name"], d["channel"], d["webhook"], d["secret"], d["categories"],
+             d["keyword"], d["enabled"], d["note"], now, now),
+        )
+        self.conn.commit()
+        return sid
+
+    def update_subscriber(self, sid: str, data: dict) -> bool:
+        old = self.get_subscriber(sid)
+        if not old:
+            return False
+        merged = dict(old)
+        merged.update({k: v for k, v in data.items() if k in self.SUB_FIELDS})
+        d = self._norm_sub(merged)
+        self.conn.execute(
+            "UPDATE subscribers SET name=?,channel=?,webhook=?,secret=?,categories=?,keyword=?,enabled=?,note=?,updated_at=? WHERE id=?",
+            (d["name"], d["channel"], d["webhook"], d["secret"], d["categories"],
+             d["keyword"], d["enabled"], d["note"], now_iso(), sid),
+        )
+        self.conn.commit()
+        return True
+
+    def delete_subscriber(self, sid: str) -> bool:
+        cur = self.conn.execute("DELETE FROM subscribers WHERE id=?", (sid,))
+        self.conn.commit()
+        return cur.rowcount > 0

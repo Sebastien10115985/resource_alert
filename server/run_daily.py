@@ -103,7 +103,9 @@ def main():
         print("\n[推送] 已跳过（--no-push）")
         return
 
-    results = push_daily(cfg, today, by_cat, already_pushed_fn=store.already_pushed)
+    subscribers = store.list_subscribers(enabled_only=True)
+    results = push_daily(cfg, today, by_cat, already_pushed_fn=store.already_pushed,
+                         subscribers=subscribers)
     for ch, ok in results.items():
         store.log_push(today, ch, "ok" if ok else "fail")
     print("\n[推送]", results if results else "未配置推送通道（config.yaml push.enabled=false 或缺少密钥）")
