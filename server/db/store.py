@@ -102,10 +102,15 @@ WATCH_FIELDS = ["price_yuan", "deadline", "title"]
 class Store:
     def __init__(self, db_path: str):
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
-        # 两个采集进程并发跑（标的 07:30 / 招标 07:30），调大 busy timeout 避免
-        # "database is locked"：写事务很快，等待 30s 足够，几乎不会真等满。
+        # 读写并发：WAL 模式下"写"不阻塞"读"、"读"不阻塞"写"——
+        # 采集进程写库时 API/后台仍可查询，这正是两个 job 并发 + 在线服务需要的。
+        # busy timeout 兜底多进程并发写（标的/招标两个采集同时写 sources 表）。
         self.conn = sqlite3.connect(db_path, timeout=30)
         self.conn.row_factory = sqlite3.Row
+        # journal_mode=WAL 是持久设置（写入 .db 文件头），每个连接都确认一次以防被改回。
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        # synchronous=NORMAL：WAL 下崩溃最多丢最近事务，采集数据可重抓，换取更少 fsync。
+        self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
         self._migrate()
         self.conn.commit()
