@@ -209,12 +209,37 @@ CREATE INDEX IF NOT EXISTS idx_bidding_domains ON bidding_notices(domains);
 |---|---|---|---|---|
 | **华安基金** | `https://www.huaan.com.cn/purchase_disclosure.html` | 200，标题+正文同页 | ✅ 抓到 60 条 | `<a onclick="aClick(id)">标题</a>` + `<ul id=id>正文</ul>`，结构稳定 |
 | **人民银行集采 jzcg** | 接口 `https://jzcg.pbc.gov.cn/freecms/rest/v1/notice/selectInfoMoreChannel.do?siteId=9e9a312c-…&channel=4081b14c-…&purchasingtype=1&currPage=1&pageSize=20&noticeType=00101,001052,001053&selectTimeName=noticeTime` | 200，JSON，total=601（总行）/685（分支） | ✅ 抓到 33 条（首轮） | 已攻克：首页是导航壳无公告链接，真正的公告走这个前端 AJAX 接口，字段结构化（采购人/预算/代理/开标时间/详情 pageurl）。采集器 `collectors/bidding/jzcg.py` |
-| **中国政府采购网 ccgp** | `https://search.ccgp.gov.cn/bxsearch?searchtype=1&page_index=1&bidSort=0&pinMu=0&bidType=0&dbselect=bidx&kw=工业物联网` | 200 但标题=**「频繁访问!中国政府采购网」**；主站 `https://www.ccgp.gov.cn/` 返回 **403** | ❌ 0 条 | **本机出口 IP 被限流/封禁**，返回的是限流页而非搜索结果；采集器识别后优雅降级记 `blocked`，不绕过。这是最可能"换环境就能用"的源 |
-| jzcg 首页（旧方案） | `https://jzcg.pbc.gov.cn/` | 200 | ❌ 0 条 | 首页只有栏目导航链接（`/freecms/site/templet/...` 栏目入口），无具体公告；旧 `bidding_generic` 配了首页 + `link_contains` 过滤条件，全部落空——**这是之前只有华安一个源的直接原因**，已用上面的 jzcg 专用采集器取代 |
+| **中国政府采购网 ccgp** | `https://search.ccgp.gov.cn/bxsearch?searchtype=1&page_index=1&bidSort=0&pinMu=0&bidType=0&dbselect=bidx&kw=工业物联网` | 200 但标题=**「频繁访问!中国政府采购网」**；主站 `https://www.ccgp.gov.cn/` 返回 **403** | ❌ 0 条 | **本机出口 IP 被限流/封禁**，返回的是限流页而非搜索结果；采集器识别后优雅降级记 `blocked`，不绕过。这是最可能"换环境就能用"的源（详见 §7.2） |
+| **中烟电子采购** | `https://cgjy.tobacco.com.cn/zcfwzb/index.jhtml`（+ zbhwzb/zchwzb） | 200，静态栏目页 | ✅ 抓到 4 条（领域过滤后） | 标题在 `<span title>` 属性里；采集器 `collectors/bidding/tobacco.py`。命中软件（云平台续保/监管平台运维）、工业物联网（量产线设备） |
+| jzcg 首页（旧方案） | `https://jzcg.pbc.gov.cn/` | 200 | ❌ 0 条 | 首页只有栏目导航链接（`/freecms/site/templet/...` 栏目入口），无具体公告；旧 `bidding_generic` 配了首页 + `link_contains` 过滤条件，全部落空——**这是之前只有华安一个源的直接原因**，已用 jzcg 专用接口采集器取代 |
+| 中银基金 | `https://www.bocim.com/Channel/280868` → `/Info/305953` | 200，月度公示表格 | ⚠️ 不接入 | 公示的是**采购结果**（已中选供应商/价格），按"已成交不入库"规则排除——对投标机会无价值 |
+| 中国移动 / 电信 | `b2b.10086.cn` / `caigou.chinatelecom.com.cn` | 200 但仅 835 / 1930 字节 | ⚠️ 待逆向接口 | 纯 SPA 骨架，公告走 JS 接口（移动 `api-sync-es/common`、电信详情页 docTypeCode），需单独逆向；老 TLS 套件直连有风险 |
+| 中国联通 | `https://www.chinaunicombidding.cn/` | **412 Precondition Failed** | ❌ | 站点要求特定请求头/证书校验，直连被拒 |
+| 金采网 | `https://www.cfcpn.com/` | 502（代理隧道失败） | ❌ | 本机网络出口到该站不通 |
+| 深圳阳光采购 | `https://ygcg.szexgrp.com/` | 200，SPA（0 链接） | ⚠️ 待逆向 | 数据在前端接口，需抓包 |
+| 南方电网 | `https://www.bidding.csg.cn/` | 200，首页仅入口 | ⚠️ 待逆向 | 标讯在 `/zbcg/index.jhtml` 子栏目，需进一步探测 |
+| 中招公共服务平台 | `https://www.cebpubservice.com/` | 200，首页是新闻 | ⚠️ 待逆向 | 公告查询接口有 VAPTCHA（每会话首查免验证），不适合批量 |
 
-> **结论**：之前"只有华安一个源"的根因是——① jzcg 只配了导航首页、没配真正的 JSON 接口；② ccgp 在本机被限流封 IP。本轮已修复①（新增 jzcg 接口采集器，抓到 33 条），②需换干净出口 IP / 用住宅代理 / 改走授权 API 才能解，按合规原则不硬闯验证码。
->
-> 想人工核对 ccgp 限流：浏览器打开上面那个 `search.ccgp.gov.cn/bxsearch?...` URL，如果看到"频繁访问"提示，说明是同款 IP 限流；换个网络（如手机热点）再开通常会正常出搜索结果。
+> **结论**：之前"只有华安一个源"的根因是——① jzcg 只配了导航首页、没配真正的 JSON 接口；② ccgp 在本机被限流封 IP。本轮已修复①（jzcg 接口采集器 33 条）、新增中烟（4 条），现在共 4 个可用源；②需换出口 IP / 住宅代理 / 授权 API，按合规原则不硬闯验证码。
+
+### 7.2 ccgp 限流：会禁多久、能否绕过（2026-12-17 实测分析）
+
+**现象**：本机出口 IP 访问 ccgp 搜索页返回「频繁访问!中国政府采购网」（HTTP 200 但内容是限流提示），主站 `www.ccgp.gov.cn` 直接 403。你手动浏览器能访问，说明是**服务器端针对本机出口 IP 的限流**，不是站点故障、也不是采集器解析问题。
+
+**一般禁多久**（行业经验，非官方承诺）：
+- 轻度限流（短时间请求过多）：通常 **数分钟到 30 分钟**自动解除；
+- 中度（持续高频）：可能 **数小时**；
+- 重度/多次触发：可能升级为 **1~24 小时**甚至更久，ccgp 官方留言回复过"查询次数过多会封 IP 段，需拨 400-810-1996 解封"——说明存在自动封禁 + 人工解封两级机制。
+- 具体时长站点未公开，取决于触发阈值和被封次数。
+
+**合规的应对办法（推荐，按优先级）**：
+1. **换干净出口 IP**：把采集部署到独立公网 IP 的云服务器（尤其非机房 IP 段），或让当前机器换网络出口；本机是共享/被标记 IP 才会中招。这是最有效、最合规的办法。
+2. **大幅降低频率**：ccgp 单机请求间隔已设 4 秒，若仍触发可加大到 10~30 秒、减少关键词数量、只在凌晨低峰跑。
+3. **用官方授权数据通道**：ccgp 有《数据接口规范》(v1.2) 面向地方分网/财政厅公函申请对接；cebpub 有付费"信息API"和"直连对接系统"——走授权渠道最稳，但要走申请/付费。
+4. **换商业 API**：标探/蓝寰/APISpace 等已合规聚合了 ccgp 及全国公共资源数据（见 §3），按次付费、无 IP 封禁问题。这是"要规模又省事"的首选。
+5. **浏览器手动兜底**：你手动能访问，可定期手工在 ccgp 搜关注关键词、把结果链接给我做补充录入（非自动化，合规）。
+
+**不做的（违反合规红线）**：伪造 Cookie/身份、识别或破解验证码、IP 代理池轮换规避封禁、绕过技术措施——这些触碰《反不正当竞争法》(2025 修订) 与项目合规原则（§4），一律不做。采集器已做到"命中限流页即识别并降级为 0 条、记录 blocked"，不硬闯。
 
 1. ccgp `bxsearch` 的完整参数清单**无公开文档**，来自社区项目与页面实测，网站改版可能失效——上线前人工点选抓包复核一次。
 2. 移动 `api-sync-es/common` 的接口路径/参数来自社区 playwright 教程，老 TLS 直连可能失败——需在本机验证直连是否可行，不行再考虑 playwright（注意不绕验证码、不伪造身份）。
@@ -246,7 +271,7 @@ CREATE INDEX IF NOT EXISTS idx_bidding_domains ON bidding_notices(domains);
 |---|---|---|
 | `server/common.py` | 新增 `BiddingNotice` dataclass | 招标 Schema，与标的 `Listing` 并列，互不干扰 |
 | `server/db/store.py` | 新增 `bidding_notices` 表 + `upsert_bidding/bidding_notices/bidding_detail/bidding_stats` | 独立 CRUD，按 `(source, external_id)` 去重 |
-| `server/collectors/bidding/` | 新增子包：`base.py` / `filter.py` / `ccgp.py` / `generic.py` / `huaan.py` / `jzcg.py` | 基类、领域打标与结果过滤、ccgp、通用静态页、华安基金、人民银行集采 JSON 接口采集器 |
+| `server/collectors/bidding/` | 新增子包：`base.py` / `filter.py` / `ccgp.py` / `generic.py` / `huaan.py` / `jzcg.py` / `tobacco.py` | 基类、领域打标与结果过滤、ccgp、通用静态页、华安基金、人民银行集采 JSON 接口、中烟静态栏目页采集器 |
 | `server/collectors/bidding/filter.py` | 领域关键词表 | 通信/软件/基金/工业物联网四类打标 + 中标/成交结果类剔除 |
 | `server/run_bidding.py` | 新增 | 招标专用采集入口（与 `run_daily.py` 解耦，不触发标的评分/推送） |
 | `server/api/bidding.py` | 新增 | 5 个只读 API（App 端 3 + 后台端 2），已注册到 `main.py` |

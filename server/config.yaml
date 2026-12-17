@@ -291,6 +291,13 @@ bidding:
       purchaser: 华安基金管理有限公司
       fund_company: 华安基金
       max_items: 60
+    bidding_tobacco:
+      enabled: true              # 中烟电子采购平台：静态栏目页，实测可抓，命中软件/通信
+      group: open
+      base: https://cgjy.tobacco.com.cn
+      request_interval_sec: 1.0
+      columns: [zcfwzb, zbhwzb, zchwzb]
+      max_per_col: 15
     # 以下源接口待实测校准，默认关闭；确认结构后把 enabled 改 true 即可
     # "bidding_cmcc":  { enabled: false, ... }   中国移动 b2b.10086.cn（内部 JSON，老 TLS）
     # "bidding_telecom":{ enabled: false, ... }  中国电信 caigou.chinatelecom.com.cn
