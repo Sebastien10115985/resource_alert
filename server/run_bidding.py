@@ -22,10 +22,12 @@ def collect_bidding(cfg: dict, store: Store | None = None) -> dict:
     """执行一次招标采集：抓取 → 入库(bidding_notices) → 写缓存文件。
 
     参数 store 由统一入口传入（复用同一个 Store 连接）；单独运行时自建。
-    返回统计 dict，便于上层汇总日志。不抛异常：单源失败会被隔离并记录。
+    返回统计 dict（含 sources 逐源明细），便于上层汇总日志与后台“扫描信源”展示。
+    不抛异常：单源失败会被隔离并记录。
     """
     if not cfg.get("bidding", {}).get("enabled", False):
-        return {"skipped": True, "reason": "bidding.enabled=false", "new": 0, "total": 0}
+        return {"skipped": True, "reason": "bidding.enabled=false", "new": 0, "total": 0,
+                "sources": []}
 
     own_store = store is None
     if own_store:
@@ -34,30 +36,53 @@ def collect_bidding(cfg: dict, store: Store | None = None) -> dict:
 
     collectors = build_bidding_collectors(cfg)
     if not collectors:
-        return {"skipped": True, "reason": "no enabled bidding sources", "new": 0, "total": 0}
+        return {"skipped": True, "reason": "no enabled bidding sources", "new": 0, "total": 0,
+                "sources": []}
 
     total_new = 0
     all_items = []
     source_status = {}
+    sources = []
     for c in collectors:
         print(f"\n[招标采集] {c.name} 开始...", flush=True)
+        # 采集器可能被复用（例如后台手动扫描），先清掉上一轮的网络/限流状态。
+        c.fetch_ok_count = 0
+        c.fetch_fail_count = 0
+        c.last_fetch_error = ""
+        c.last_block_reason = ""
+        items = []
+        new = 0
         try:
             items = c.collect()
+            new = sum(1 for it in items if store.upsert_bidding(it))
         except Exception as e:
-            print(f"  失败: {str(e)[:150]}", flush=True)
-            store.mark_source(c.name, f"error: {str(e)[:60]}", 0)
-            source_status[c.name] = {"count": 0, "status": "error", "block_reason": str(e)[:200]}
+            err = str(e)[:200]
+            print(f"  失败: {err[:150]}", flush=True)
+            store.mark_source(c.name, f"error: {err[:60]}", 0)
+            detail = {"source": c.name, "reachable": False, "count": 0, "new_count": 0,
+                      "status": "error", "reason": err, "block_reason": "", "error": err}
+            sources.append(detail)
+            source_status[c.name] = detail
             continue
-        new = sum(1 for it in items if store.upsert_bidding(it))
         total_new += new
         block = getattr(c, "last_block_reason", "")
-        status = "blocked" if block else "ok"
-        if block:
-            print(f"  风控降级: {block}", flush=True)
+        fetch_error = getattr(c, "last_fetch_error", "")
+        fetch_failed = getattr(c, "fetch_fail_count", 0) > 0
+        reachable = bool(items) or getattr(c, "fetch_ok_count", 0) > 0
+        # 取不到内容时，把网络错误也放进原因，后台不用看服务日志就能判断。
+        reason = block or (f"请求失败：{fetch_error}" if fetch_failed and fetch_error else "")
+        status = "blocked" if block else ("error" if not reachable else "ok")
+        if reason:
+            print(f"  {'风控降级' if block else '异常'}: {reason}", flush=True)
         store.mark_source(c.name, status, len(items))
-        source_status[c.name] = {"count": len(items), "status": status, "block_reason": block}
+        detail = {"source": c.name, "reachable": reachable, "count": len(items),
+                  "new_count": new, "status": status, "reason": reason,
+                  "block_reason": block, "error": fetch_error if fetch_failed else ""}
+        sources.append(detail)
+        source_status[c.name] = detail
         all_items.extend(items)
-        print(f"  抓到 {len(items)} 条，其中新增 {new} 条", flush=True)
+        flag = "可达" if reachable else "不可达"
+        print(f"  {flag} · 抓到 {len(items)} 条，其中新增 {new} 条", flush=True)
 
     # 本轮结果写入缓存文件（含空采集记录），保证"抓到过就有得看"
     cache = save_cache(all_items, source_status)
@@ -70,6 +95,7 @@ def collect_bidding(cfg: dict, store: Store | None = None) -> dict:
         "new": total_new,
         "total": stats["total"],
         "by_domain": stats["by_domain"],
+        "sources": sources,
     }
 
 

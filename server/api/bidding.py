@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""招标信息只读 API（独立于标的库接口）。
+"""招标信息 API（独立于标的库接口）：查询只读，后台扫描为手动触发。
 
 App 端：/api/bidding/notices, /api/bidding/notices/{id}, /api/bidding/stats
-后台端：/api/admin/bidding/notices, /api/admin/bidding/stats
+后台端：/api/admin/bidding/notices, /api/admin/bidding/stats, /api/admin/bidding/scan
 """
 import os
 import sys
@@ -13,6 +13,7 @@ from fastapi import APIRouter, Query
 from common import load_config, ROOT
 from db.store import Store
 from bidding_cache import load_cache
+from run_bidding import collect_bidding
 
 router = APIRouter()
 _cfg = load_config()
@@ -141,3 +142,18 @@ def admin_bidding_notices(
 @router.get("/api/admin/bidding/stats")
 def admin_bidding_stats():
     return bidding_stats()
+
+
+@router.post("/api/admin/bidding/scan")
+def admin_bidding_scan():
+    """手动扫描招标信源：返回逐源可达性、抓取条数和新增条数。"""
+    result = collect_bidding(_cfg, _store())
+    return {
+        "ok": not result.get("skipped", False),
+        "skipped": result.get("skipped", False),
+        "reason": result.get("reason", ""),
+        "new": result.get("new", 0),
+        "total": result.get("total", 0),
+        "by_domain": result.get("by_domain", {}),
+        "sources": result.get("sources", []),
+    }

@@ -9,7 +9,8 @@
 缓存结构：
 {
   "updated_at": "2026-12-17T10:30:00",
-  "sources": {"bidding_huaan": {"count": 45, "status": "ok", "block_reason": ""}, ...},
+  "sources": {"bidding_huaan": {"count": 45, "new_count": 2, "reachable": true,
+                               "status": "ok", "reason": "", "block_reason": "", "error": ""}, ...},
   "items": [ {...BiddingNotice.to_dict()...}, ... ]
 }
 """

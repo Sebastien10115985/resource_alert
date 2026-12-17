@@ -303,6 +303,10 @@ tr:hover td{background:#f7f9ff}
 .score.low{color:var(--muted)}
 .money{color:var(--danger);font-weight:500;white-space:nowrap}
 .muted{color:var(--muted)}
+.scan-status-ok{color:var(--ok);font-weight:600}
+.scan-status-blocked{color:var(--warn);font-weight:600}
+.scan-status-error{color:var(--danger);font-weight:600}
+.scan-table td{vertical-align:top}
 a{color:var(--primary);text-decoration:none}
 a:hover{text-decoration:underline}
 .pager{display:flex;justify-content:space-between;align-items:center;margin-top:14px;color:var(--muted);font-size:13px}
@@ -386,6 +390,14 @@ a:hover{text-decoration:underline}
 </section>
 
 <section class="panel" id="panel-bidding">
+  <div class="card">
+    <div class="filters">
+      <span class="muted">手动触发一次招标信源扫描；按信源列出可达性、抓取条数与新增条数。</span>
+      <button class="primary" id="b-scan-btn" onclick="scanBiddingSources()">扫描信源</button>
+    </div>
+    <div id="b-scan-result" class="muted" style="margin-top:10px;font-size:13px">尚未扫描。</div>
+    <table class="scan-table" style="margin-top:10px"><thead><tr><th>信源</th><th>可达</th><th>状态</th><th>抓到</th><th>新增</th><th>原因 / 限流说明</th></tr></thead><tbody id="tb-scan"><tr><td colspan="6" class="empty" style="padding:18px">点击“扫描信源”后显示结果</td></tr></tbody></table>
+  </div>
   <div class="card">
     <div class="filters">
       <select id="b-domain" onchange="loadBidding(1)"><option value="">全部领域</option><option value="通信">通信</option><option value="软件">软件</option><option value="基金">基金</option><option value="工业物联网">工业物联网</option></select>
@@ -528,6 +540,39 @@ async function loadBidding(p){
     $('b-pg-info').textContent = '第 '+bpage+' / '+bTotalPages+' 页 · 共 '+d.total+' 条';
     $('b-pg-prev').disabled = bpage<=1; $('b-pg-next').disabled = bpage>=bTotalPages;
   }catch(e){ $('tb-bidding').innerHTML='<tr><td colspan="8" class="empty">加载失败：'+esc(e.message)+'</td></tr>'; }
+}
+async function scanBiddingSources(){
+  const btn = $('b-scan-btn');
+  if(btn.disabled) return;
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = '扫描中…';
+  $('b-scan-result').textContent = '正在扫描招标信源，请稍候（各源按配置间隔礼貌请求）…';
+  $('tb-scan').innerHTML = '<tr><td colspan="6" class="empty" style="padding:18px">扫描中…</td></tr>';
+  try{
+    const r = await fetch('/api/admin/bidding/scan', {method:'POST'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const d = await r.json();
+    if(d.skipped || !d.ok){
+      $('b-scan-result').textContent = '扫描未执行：' + (d.reason || '未启用招标采集');
+    }else{
+      const domains = Object.entries(d.by_domain||{}).map(x=>x[0]+' '+x[1]).join('、') || '—';
+      $('b-scan-result').innerHTML = '本轮新增 <b>'+d.new+'</b> 条；招标库共 <b>'+d.total+'</b> 条；领域分布：'+esc(domains);
+    }
+    $('tb-scan').innerHTML = (d.sources||[]).map(x=>{
+      const reach = x.reachable ? '<span class="scan-status-ok">是</span>' : '<span class="scan-status-error">否</span>';
+      const statusText = x.status==='ok' ? '成功' : (x.status==='blocked' ? '限流/降级' : (x.status==='error' ? '失败' : esc(x.status||'—')));
+      const cls = x.status==='ok' ? 'scan-status-ok' : (x.status==='blocked' ? 'scan-status-blocked' : 'scan-status-error');
+      const reason = x.reason ? esc(x.reason) : '<span class="muted">—</span>';
+      const title = x.reason ? esc(x.reason) : '';
+      return '<tr><td>'+esc(x.source)+'</td><td>'+reach+'</td><td class="'+cls+'">'+statusText+'</td><td>'+(x.count||0)+'</td><td>'+(x.new_count||0)+'</td><td class="limit" title="'+title+'">'+reason+'</td></tr>';
+    }).join('') || '<tr><td colspan="6" class="empty" style="padding:18px">没有启用中的招标信源</td></tr>';
+    loadBidding(1);
+  }catch(e){
+    $('b-scan-result').textContent = '扫描失败：'+e.message;
+    $('tb-scan').innerHTML = '<tr><td colspan="6" class="empty" style="padding:18px">扫描失败：'+esc(e.message)+'</td></tr>';
+  }finally{
+    btn.disabled = false; btn.textContent = label;
+  }
 }
 let biddingCache = {};
 async function showBiddingDetail(id){
