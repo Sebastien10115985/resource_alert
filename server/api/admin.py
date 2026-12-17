@@ -292,6 +292,11 @@ tr:hover td{background:#f7f9ff}
 .tag-b{background:#fff3e8;color:#d46b08}
 .tag-c{background:#e6f4ff;color:#0958d9}
 .tag-bc{background:#f6ffed;color:#389e0d}
+.tag-dom{background:#e6f4ff;color:#0958d9;margin-right:4px}
+.tag-dom-通信{background:#fff3e8;color:#d46b08}
+.tag-dom-软件{background:#e6f4ff;color:#0958d9}
+.tag-dom-基金{background:#f9f0ff;color:#722ed1}
+.tag-dom-工业物联网{background:#f6ffed;color:#389e0d}
 .score{font-weight:600}
 .score.high{color:var(--ok)}
 .score.mid{color:var(--warn)}
@@ -339,6 +344,7 @@ a:hover{text-decoration:underline}
   <button data-tab="listings" onclick="switchTab('listings')">标的库</button>
   <button data-tab="recommend" onclick="switchTab('recommend')">每日优选</button>
   <button data-tab="changes" onclick="switchTab('changes')">变更记录</button>
+  <button data-tab="bidding" onclick="switchTab('bidding')">招标信息</button>
   <button data-tab="subscribers" onclick="switchTab('subscribers')">推送客户</button>
 </div>
 
@@ -376,6 +382,21 @@ a:hover{text-decoration:underline}
   <div class="card">
     <div class="filters"><span class="muted">最近变更（最多 100 条）</span><button onclick="loadChanges()">刷新</button></div>
     <table><thead><tr><th>时间</th><th>标的</th><th>字段</th><th>原值</th><th>新值</th></tr></thead><tbody id="tb-changes"></tbody></table>
+  </div>
+</section>
+
+<section class="panel" id="panel-bidding">
+  <div class="card">
+    <div class="filters">
+      <select id="b-domain" onchange="loadBidding(1)"><option value="">全部领域</option><option value="通信">通信</option><option value="软件">软件</option><option value="基金">基金</option><option value="工业物联网">工业物联网</option></select>
+      <select id="b-source" onchange="loadBidding(1)"><option value="">全部来源</option></select>
+      <input id="b-fund" placeholder="基金公司" onkeydown="if(event.key==='Enter')loadBidding(1)">
+      <input id="b-search" placeholder="标题 / 采购人 / 关键词" onkeydown="if(event.key==='Enter')loadBidding(1)">
+      <select id="b-days" onchange="loadBidding(1)"><option value="0">全部时间</option><option value="7">近7天</option><option value="30">近30天</option><option value="90">近90天</option></select>
+      <button class="primary" onclick="loadBidding(1)">查询</button>
+    </div>
+    <table><thead><tr><th>领域</th><th>类型</th><th>标题</th><th>采购人</th><th>预算</th><th>截止</th><th>来源</th><th>操作</th></tr></thead><tbody id="tb-bidding"></tbody></table>
+    <div class="pager"><span id="b-pg-info"></span><div class="btns"><button onclick="loadBidding(bpage-1)" id="b-pg-prev">上一页</button><button onclick="loadBidding(bpage+1)" id="b-pg-next">下一页</button></div></div>
   </div>
 </section>
 
@@ -420,7 +441,7 @@ a:hover{text-decoration:underline}
 
 <script>
 const $ = id => document.getElementById(id);
-let page = 1, totalPages = 1, cache = {};
+let page = 1, totalPages = 1, bpage = 1, bTotalPages = 1, cache = {};
 async function api(p){ const r = await fetch(p); if(!r.ok) throw new Error(r.status); return r.json(); }
 function esc(s){ return String(s??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function money(n){ if(n==null||n==='') return '<span class="muted">—</span>'; const v=Number(n); if(!isFinite(v))return esc(n); return '¥'+v.toLocaleString('zh-CN',{maximumFractionDigits:0}); }
@@ -429,7 +450,7 @@ function cut(s,n=46){ s=String(s??''); return s.length>n ? '<span title="'+esc(s
 function catTag(c){ return c==='B' ? '<span class="tag tag-b">企业 B</span>' : (c==='C' ? '<span class="tag tag-c">个人 C</span>' : (c==='BC' ? '<span class="tag tag-bc">双推 BC</span>' : '<span class="muted">—</span>')); }
 function scoreHtml(s){ const n=Number(s)||0; const cls=n>=80?'high':(n>=60?'mid':'low'); return '<span class="score '+cls+'">'+n+'</span>'; }
 function switchTab(t){ document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===t)); document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active',p.id==='panel-'+t)); }
-function loadAll(){ loadOverview(); loadListings(1); loadRecommend(); loadChanges(); loadSubs(); }
+function loadAll(){ loadOverview(); loadListings(1); loadRecommend(); loadChanges(); loadBidding(1); loadSubs(); }
 
 async function loadOverview(){
   try{
@@ -485,6 +506,39 @@ async function loadChanges(){
     const d = await api('/api/admin/changes?limit=100');
     $('tb-changes').innerHTML = d.items.map(x=>'<tr><td>'+date(x.changed_at)+'</td><td class="limit">'+cut(x.title)+'</td><td>'+esc(x.field)+'</td><td>'+cut(String(x.old??'—'),30)+'</td><td>'+cut(String(x.new??'—'),30)+'</td></tr>').join('') || '<tr><td colspan="5" class="empty">暂无变更</td></tr>';
   }catch(e){ $('tb-changes').innerHTML='<tr><td colspan="5" class="empty">加载失败</td></tr>'; }
+}
+
+// ---------------- 招标信息 ----------------
+function domTags(domains){
+  return (domains||[]).map(d=>'<span class="tag tag-dom tag-dom-'+esc(d)+'">'+esc(d)+'</span>').join('') || '<span class="muted">—</span>';
+}
+async function loadBidding(p){
+  bpage = Math.max(1, p||1);
+  const q = new URLSearchParams({domain:$('b-domain').value,source:$('b-source').value,fund_company:$('b-fund').value,keyword:$('b-search').value,days:$('b-days').value,page:bpage,page_size:20});
+  try{
+    const d = await api('/api/admin/bidding/notices?'+q);
+    bTotalPages = Math.max(1, Math.ceil(d.total/d.page_size));
+    $('tb-bidding').innerHTML = d.items.map(x=>'<tr>'+
+      '<td>'+domTags(x.domains)+'</td><td>'+esc(x.notice_type||'—')+'</td>'+
+      '<td class="limit" title="'+esc(x.title)+'">'+cut(x.title,40)+'</td>'+
+      '<td class="limit">'+esc(x.purchaser||x.fund_company||'—')+'</td>'+
+      '<td class="money">'+(x.budget_yuan?money(x.budget_yuan):(x.budget_text?esc(x.budget_text):'—'))+'</td>'+
+      '<td>'+date(x.deadline)+'</td><td>'+esc(x.source)+'</td>'+
+      '<td><button onclick="showBiddingDetail(\''+esc(x.id)+'\')">详情</button>'+(x.url?' <a href="'+esc(x.url)+'" target="_blank" rel="noopener">原页</a>':'')+'</td></tr>').join('') || '<tr><td colspan="8" class="empty">暂无招标数据，请运行 python run_bidding.py 采集</td></tr>';
+    $('b-pg-info').textContent = '第 '+bpage+' / '+bTotalPages+' 页 · 共 '+d.total+' 条';
+    $('b-pg-prev').disabled = bpage<=1; $('b-pg-next').disabled = bpage>=bTotalPages;
+  }catch(e){ $('tb-bidding').innerHTML='<tr><td colspan="8" class="empty">加载失败：'+esc(e.message)+'</td></tr>'; }
+}
+let biddingCache = {};
+async function showBiddingDetail(id){
+  let x; try{ x = await api('/api/bidding/notices/'+encodeURIComponent(id)); }catch(e){ alert('详情加载失败'); return; }
+  if(x.error){ alert('未找到该记录'); return; }
+  $('m-title').textContent = x.title||'（无标题）';
+  $('m-dims').innerHTML = '<div class="dim" style="grid-column:span 5;background:#e6f4ff"><div class="n">关注领域</div><div class="v">'+domTags(x.domains)+'</div></div>';
+  const fields = [['ID',x.id],['来源',x.source],['公告类型',x.notice_type],['领域',domTags(x.domains)],['采购人',x.purchaser],['基金公司',x.fund_company],['招标代理',x.agency],['预算',x.budget_yuan?money(x.budget_yuan):esc(x.budget_text||'—')],['地区',[x.province,x.city].filter(Boolean).join(' / ')],['投标截止',x.deadline],['发布日期',x.publish_date],['采集时间',x.collected_at],['原页',x.url?'<a href="'+esc(x.url)+'" target="_blank" rel="noopener">打开链接</a>':'—']];
+  $('m-kv').innerHTML = fields.map(f=>'<div class="k">'+f[0]+'</div><div class="v">'+(f[1]||'—')+'</div>').join('');
+  $('m-reasons').innerHTML = x.content ? '<div style="white-space:pre-wrap;max-height:220px;overflow:auto;font-size:13px">'+esc(x.content)+'</div>' : '<span class="muted">无正文</span>';
+  $('modal').classList.add('show');
 }
 
 // ---------------- 推送客户 ----------------
@@ -594,6 +648,7 @@ function closeModal(){ $('modal').classList.remove('show'); }
 
 async function bootstrap(){
   try{ const d=await api('/api/admin/overview'); d.by_source.forEach(s=>{const o=document.createElement('option');o.value=s.source;o.textContent=s.source+' ('+s.n+')';$('f-source').appendChild(o);}); }catch(e){}
+  try{ const d=await api('/api/admin/bidding/stats'); d.by_source.forEach(s=>{const o=document.createElement('option');o.value=s.source;o.textContent=s.source+' ('+s.n+')';$('b-source').appendChild(o);}); }catch(e){}
   loadAll();
 }
 bootstrap();

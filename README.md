@@ -26,10 +26,12 @@ PowerShell（默认终端）：
 ```powershell
 cd C:\kwg\resource_alert\server
 .\.venv\Scripts\Activate.ps1
-python run_daily.py --dry --no-push      # 重算优选
+python run_daily.py --dry --no-push      # 重算优选（不采集）
+python run_daily.py --no-push            # 手动统一入口：一次同时拉「标的更新」+「招标信息」
+# 定时用 scheduler.py 一个进程拉起两个 job（07:30 标的 --only-listings 与 07:30 招标并发）
 python -m uvicorn api.main:app --host 0.0.0.0 --port 8000
 # 浏览器打开 http://localhost:8000/docs 看接口
-# 浏览器打开 http://localhost:8000/admin 看数据后台（表格/筛选/详情）
+# 浏览器打开 http://localhost:8000/admin 看数据后台（含「招标信息」Tab）
 ```
 Git Bash 用 `source .venv/Scripts/activate`；PowerShell 里**不要**用 `activate.bat`（那是 CMD 的）。
 不激活也可以，把 `python` 换成 `.venv\Scripts\python.exe`。

@@ -19,6 +19,8 @@ server/venv/
 server/data/*.db
 server/data/*.db-*
 server/data/*.bak*
+# 招标采集结果缓存，运行时生成，不入库
+server/data/bidding_cache.json
 .pytest_cache/
 .mypy_cache/
 

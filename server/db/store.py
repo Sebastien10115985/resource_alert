@@ -8,7 +8,7 @@ import uuid
 import secrets
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import Listing, now_iso, ROOT
+from common import Listing, BiddingNotice, now_iso, ROOT
 from collectors.filter import is_concluded
 
 SCHEMA = """
@@ -68,6 +68,31 @@ CREATE TABLE IF NOT EXISTS subscribers (
     created_at TEXT, updated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_subscribers_enabled ON subscribers(enabled);
+
+-- 招标信息：独立于 listings 标的库，二者用途不同、互不干扰
+CREATE TABLE IF NOT EXISTS bidding_notices (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    notice_type TEXT,
+    domains TEXT,                    -- JSON 数组：通信/软件/基金/工业物联网
+    title TEXT,
+    purchaser TEXT,
+    agency TEXT,
+    budget_yuan REAL,
+    budget_text TEXT,
+    province TEXT, city TEXT,
+    deadline TEXT,
+    publish_date TEXT,
+    fund_company TEXT,
+    url TEXT,
+    content TEXT,
+    collected_at TEXT,
+    raw TEXT,
+    UNIQUE(source, external_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bidding_publish ON bidding_notices(publish_date);
+CREATE INDEX IF NOT EXISTS idx_bidding_source ON bidding_notices(source);
 """
 
 # 参与变更检测的字段
@@ -77,7 +102,9 @@ WATCH_FIELDS = ["price_yuan", "deadline", "title"]
 class Store:
     def __init__(self, db_path: str):
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
-        self.conn = sqlite3.connect(db_path)
+        # 两个采集进程并发跑（标的 07:30 / 招标 07:30），调大 busy timeout 避免
+        # "database is locked"：写事务很快，等待 30s 足够，几乎不会真等满。
+        self.conn = sqlite3.connect(db_path, timeout=30)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
         self._migrate()
@@ -243,6 +270,88 @@ class Store:
             (date, channel, status, detail[:500]),
         )
         self.conn.commit()
+
+    # ---------- 招标信息（独立于标的库） ----------
+    def upsert_bidding(self, notice: BiddingNotice) -> bool:
+        """写入或更新招标信息。返回 True 表示新增（供统计），重复则更新。"""
+        d = notice.to_dict()
+        nid = d["id"]
+        exists = self.conn.execute(
+            "SELECT 1 FROM bidding_notices WHERE id=?", (nid,)
+        ).fetchone() is not None
+        if isinstance(d.get("domains"), (list, tuple)):
+            d["domains"] = json.dumps(d["domains"], ensure_ascii=False)
+        if isinstance(d.get("raw"), (list, dict)):
+            d["raw"] = json.dumps(d["raw"], ensure_ascii=False)
+        cols = ["id"] + [k for k in d.keys() if k != "id"]
+        ph = ",".join("?" for _ in cols)
+        self.conn.execute(
+            f"INSERT OR REPLACE INTO bidding_notices ({','.join(cols)}) VALUES ({ph})",
+            [d.get(c) for c in cols],
+        )
+        self.conn.commit()
+        return not exists
+
+    def bidding_notices(
+        self, domain: str = "", source: str = "", fund_company: str = "",
+        keyword: str = "", days: int = 0, page: int = 1, page_size: int = 50,
+    ) -> dict:
+        """多条件分页查询。domain 用 LIKE 匹配 JSON 数组内的中文领域词。"""
+        where, args = ["1=1"], []
+        if domain:
+            where.append("domains LIKE ?"); args.append(f'%"{domain}"%')
+        if source:
+            where.append("source=?"); args.append(source)
+        if fund_company:
+            where.append("fund_company LIKE ?"); args.append(f"%{fund_company}%")
+        if keyword:
+            where.append("(title LIKE ? OR purchaser LIKE ? OR content LIKE ?)")
+            kw = f"%{keyword}%"; args += [kw, kw, kw]
+        if days:
+            where.append("date(publish_date) >= date('now', ?)")
+            args.append(f"-{int(days)} days")
+        w = " AND ".join(where)
+        total = self.conn.execute(
+            f"SELECT COUNT(*) FROM bidding_notices WHERE {w}", args
+        ).fetchone()[0]
+        rows = self.conn.execute(
+            f"""SELECT * FROM bidding_notices WHERE {w}
+                ORDER BY COALESCE(publish_date, collected_at) DESC, collected_at DESC
+                LIMIT ? OFFSET ?""",
+            args + [page_size, (page - 1) * page_size],
+        ).fetchall()
+        return {
+            "items": [self._bidding_row(r) for r in rows],
+            "total": total, "page": page, "page_size": page_size,
+        }
+
+    def bidding_detail(self, nid: str):
+        r = self.conn.execute("SELECT * FROM bidding_notices WHERE id=?", (nid,)).fetchone()
+        return self._bidding_row(r) if r else None
+
+    @staticmethod
+    def _bidding_row(r) -> dict:
+        d = dict(r)
+        try:
+            d["domains"] = json.loads(d.get("domains") or "[]")
+        except Exception:
+            d["domains"] = []
+        return d
+
+    def bidding_stats(self) -> dict:
+        total = self.conn.execute("SELECT COUNT(*) FROM bidding_notices").fetchone()[0]
+        by_domain = {}
+        for r in self.conn.execute("SELECT domains FROM bidding_notices"):
+            for dom in self._bidding_row(r)["domains"]:
+                by_domain[dom] = by_domain.get(dom, 0) + 1
+        by_source = [dict(r) for r in self.conn.execute(
+            "SELECT source, COUNT(*) n FROM bidding_notices GROUP BY source ORDER BY n DESC"
+        )]
+        latest = self.conn.execute(
+            "SELECT MAX(collected_at) FROM bidding_notices"
+        ).fetchone()[0] or ""
+        return {"total": total, "by_domain": by_domain, "by_source": by_source,
+                "last_collected": latest}
 
     # ---------- 多客户订阅者 ----------
     SUB_FIELDS = ("name", "channel", "webhook", "secret", "categories",

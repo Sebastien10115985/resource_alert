@@ -91,5 +91,40 @@ class Listing:
         return d
 
 
+@dataclass
+class BiddingNotice:
+    """招标信息 Schema —— 独立于 Listing（标的是在挂资产，招标是待投标线索）。
+
+    domains: 关注领域列表，取值 通信/软件/基金/工业物联网，可多选。
+    """
+    source: str
+    external_id: str
+    title: str
+    url: str = ""
+    notice_type: str = ""           # 招标公告/询比公告/资格预审/采购计划...
+    domains: list = field(default_factory=list)
+    purchaser: str = ""             # 采购人/招标人
+    agency: str = ""                # 招标代理
+    budget_yuan: Optional[float] = None
+    budget_text: str = ""
+    province: str = ""
+    city: str = ""
+    deadline: str = ""              # 投标截止/开标时间
+    publish_date: str = ""
+    fund_company: str = ""
+    content: str = ""
+    collected_at: str = field(default_factory=now_iso)
+    raw: str = ""
+
+    @property
+    def key(self):
+        return (self.source, self.external_id)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["id"] = f"{self.source}:{self.external_id}"
+        return d
+
+
 def clean_text(s: Any) -> str:
     return re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", str(s or ""))).strip()

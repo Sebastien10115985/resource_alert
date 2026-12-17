@@ -247,6 +247,45 @@ sources:
     request_interval_sec: 0.5
     pages: 3
 
+# ============================================================
+# 招标信息：独立于标的库，单独采集/单独 Tab 展示
+# 关注领域：通信 / 软件 / 基金 / 工业物联网（关键词见 collectors/bidding/filter.py）
+# 合规：只抓匿名公开页，命中验证码/风控即降级返回 0 条，不绕过、不伪造
+# ============================================================
+bidding:
+  enabled: true
+  sources:
+    bidding_ccgp:
+      enabled: true              # 中国政府采购网搜索页，免登录；间隔≥4s，命中验证码即降级
+      group: open
+      base: https://search.ccgp.gov.cn
+      request_interval_sec: 4.0
+      pages: 1                   # 每个关键词只取前 N 页，避免高频
+      keywords: [工业物联网, 信息化, 软件, 系统集成, 物联网, 基金, 信创]
+    bidding_generic:
+      enabled: true              # 通用静态页：人民银行集采中心（金融 IT 采购，最易抓）
+      group: open
+      request_interval_sec: 2.0
+      notice_type: 采购公告
+      urls:
+        - https://jzcg.pbc.gov.cn/
+      link_contains: [jzcg.pbc.gov.cn, /Info/, /notice]
+      purchaser: ""
+    bidding_huaan:
+      enabled: true              # 华安基金采购公示：标题+正文同页，实测可抓，覆盖基金/软件/工业物联网
+      group: open
+      base: https://www.huaan.com.cn
+      url: https://www.huaan.com.cn/purchase_disclosure.html
+      request_interval_sec: 1.0
+      purchaser: 华安基金管理有限公司
+      fund_company: 华安基金
+      max_items: 60
+    # 以下源接口待实测校准，默认关闭；确认结构后把 enabled 改 true 即可
+    # "bidding_cmcc":  { enabled: false, ... }   中国移动 b2b.10086.cn（内部 JSON，老 TLS）
+    # "bidding_telecom":{ enabled: false, ... }  中国电信 caigou.chinatelecom.com.cn
+    # "bidding_unicom": { enabled: false, ... }  中国联通 chinaunicombidding.cn
+    # "bidding_cfcpn":  { enabled: false, ... }  金采网 cfcpn.com
+
 # 推送通道（密钥不要写进代码库，运行时用环境变量覆盖）
 push:
   channels:

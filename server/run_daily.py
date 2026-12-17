@@ -1,9 +1,14 @@
 # -*- coding: utf-8 -*-
-"""每日主流程：采集 → 分类评分 → 入库/变更检测 → 优选 → 推送。
+"""统一采集入口（一个命令同时拉取标的更新 + 招标信息）：
+  标的库：采集 → 分类评分 → 入库/变更检测 → 优选 → 推送
+  招标信息：采集 → 入库(bidding_notices) → 写缓存(含限流降级记录)
+两者数据完全独立（独立表/采集器/API/Tab），只是共用这一个启动入口与去重基础设施。
 用法：
-  python run_daily.py            # 跑完整流程（采集+推送）
-  python run_daily.py --no-push  # 只采集评分入库，不推送
-  python run_daily.py --dry      # 用已有数据只重算优选，不采集
+  python run_daily.py            # 跑完整流程（两者都采集 + 推送）
+  python run_daily.py --no-push  # 两者都采集，不推送
+  python run_daily.py --dry      # 不采集，只用库里已有数据重算优选
+  python run_daily.py --only-listings  # 只跑标的库（scheduler 标的 job 用，跳过招标段）
+单独只跑招标（调试用）：python run_bidding.py
 """
 import argparse
 import sys
@@ -18,12 +23,15 @@ from collectors import build_collectors
 from collectors.scheduler import CollectionScheduler, THROTTLED
 from pipeline.selector import select
 from pipeline.notifier import push_daily
+from run_bidding import collect_bidding
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-push", action="store_true")
     ap.add_argument("--dry", action="store_true", help="不采集，只用库里已有数据重算优选")
+    ap.add_argument("--only-listings", action="store_true",
+                    help="只跑标的库，跳过招标段（供 scheduler 的标的 job 用，避免招标被重复采集）")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -98,6 +106,24 @@ def main():
     for cat in ("B", "C"):
         for i, l in enumerate(by_cat[cat][:3], 1):
             print(f"  [{cat}] {i}. {l.score}分 {l.title[:36]}")
+
+    # ---- 招标信息采集（独立数据，与标的库共用本启动入口）----
+    # 异常隔离：招标采集失败不影响标的库的优选/推送主流程。
+    # --only-listings：scheduler 的标的 job 用，跳过本段，招标由 07:35 的独立 job 跑。
+    if not args.dry and not args.only_listings:
+        print("\n" + "=" * 50, flush=True)
+        print("[统一入口] 开始招标信息采集（独立表/采集器，数据隔离）", flush=True)
+        try:
+            br = collect_bidding(cfg, store)
+            if br.get("skipped"):
+                print(f"[招标] 跳过：{br['reason']}", flush=True)
+            else:
+                print(f"[招标] 本轮新增 {br['new']} 条，招标库共 {br['total']} 条，"
+                      f"领域分布 {br['by_domain']}", flush=True)
+        except Exception as e:
+            print(f"[招标] 采集异常已隔离（标的库流程继续）：{str(e)[:150]}", flush=True)
+    else:
+        print("[dry] 跳过招标采集", flush=True)
 
     if args.no_push:
         print("\n[推送] 已跳过（--no-push）")

@@ -85,3 +85,46 @@ data class Stats(
     val sources: List<SourceStat> = emptyList(),
     val today: Int = 0,
 )
+
+/**
+ * 招标信息：独立于标的库 Listing。
+ * domains: 关注领域，取值 通信/软件/基金/工业物联网，可多选。
+ */
+@Serializable
+data class BiddingNotice(
+    val id: String = "",
+    val source: String = "",
+    @SerialName("external_id") val externalId: String = "",
+    @SerialName("notice_type") val noticeType: String = "",
+    val domains: List<String> = emptyList(),
+    val title: String = "",
+    val purchaser: String = "",
+    val agency: String = "",
+    @SerialName("budget_yuan") val budgetYuan: Double? = null,
+    @SerialName("budget_text") val budgetText: String = "",
+    val province: String = "",
+    val city: String = "",
+    val deadline: String = "",
+    @SerialName("publish_date") val publishDate: String = "",
+    @SerialName("fund_company") val fundCompany: String = "",
+    val content: String = "",
+    val url: String = "",
+)
+
+/** /api/bidding/notices 分页响应 */
+@Serializable
+data class BiddingPage(
+    val items: List<BiddingNotice> = emptyList(),
+    val total: Int = 0,
+    val page: Int = 1,
+    @SerialName("page_size") val pageSize: Int = 50,
+)
+
+/** /api/bidding/stats 统计 */
+@Serializable
+data class BiddingStats(
+    val total: Int = 0,
+    @SerialName("by_domain") val byDomain: Map<String, Int> = emptyMap(),
+    @SerialName("by_source") val bySource: List<SourceStat> = emptyList(),
+    @SerialName("last_collected") val lastCollected: String = "",
+)

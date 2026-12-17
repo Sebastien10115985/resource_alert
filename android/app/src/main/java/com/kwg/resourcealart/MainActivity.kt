@@ -13,6 +13,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.runtime.Composable
@@ -24,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kwg.resourcealart.ui.screen.BiddingScreen
 import com.kwg.resourcealart.ui.screen.ChangesScreen
 import com.kwg.resourcealart.ui.screen.DailyScreen
 import com.kwg.resourcealart.ui.screen.ProfileScreen
@@ -52,6 +54,7 @@ private fun AppRoot(vm: MainViewModel) {
     val items = listOf(
         NavItem("每日优选", Icons.Filled.AutoAwesome),
         NavItem("变更", Icons.Filled.Update),
+        NavItem("招标", Icons.Filled.Gavel),
         NavItem("我的", Icons.Filled.Person),
     )
     var selectedIndex by remember { mutableIntStateOf(0) }
@@ -75,7 +78,13 @@ private fun AppRoot(vm: MainViewModel) {
             when (selectedIndex) {
                 0 -> DailyScreen(state.daily, state.loading, state.error)
                 1 -> ChangesScreen(state.changes)
-                2 -> if (showPushConfig) {
+                2 -> BiddingScreen(
+                    items = state.bidding,
+                    selectedDomain = state.biddingDomain,
+                    loading = state.biddingLoading,
+                    onDomainChange = { vm.setBiddingDomain(it) },
+                )
+                3 -> if (showPushConfig) {
                     PushConfigScreen(onBack = { showPushConfig = false })
                 } else {
                     ProfileScreen(

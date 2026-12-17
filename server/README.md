@@ -6,8 +6,10 @@ server/
 ├── config.yaml          # 所有阈值/开关/推送密钥占位（改配置不改代码）
 ├── requirements.txt
 ├── common.py            # 统一 Schema(Listing)、数值解析、配置加载
-├── run_daily.py         # 每日主流程：采集→评分→入库→优选→推送
-├── scheduler.py         # APScheduler 定时（每日 07:30）
+├── run_daily.py         # 采集入口：默认标的+招标一次跑完；--only-listings 只跑标的（供 scheduler）
+├── run_bidding.py       # 招标采集（供 run_daily 复用；也可单独调试，--stats 看统计）
+├── bidding_cache.py     # 招标结果文件缓存 data/bidding_cache.json（DB 空时 API 兜底）
+├── scheduler.py         # APScheduler 常驻：一个进程两个 job 同时 07:30 并发（标的 + 招标）
 ├── collectors/          # 采集器：land_market / mining / ejy / ggzy / rmfysszc / property_exchanges(5家+cspea全国门户) / property_exchanges2(福建/青岛/天津/沈阳) + filter + scheduler
 ├── pipeline/            # classifier / scorer(旧) / value_scorer(v2) / selector / notifier
 ├── db/store.py          # SQLite 存储 + 变更检测 + 旧库迁移
@@ -69,6 +71,7 @@ cd server
 python run_daily.py --dry --no-push
 
 # 2) 完整采集一次（约 1-3 分钟，含详情页），不推送
+#    统一入口：一次同时跑「标的更新」+「招标信息采集」，两者数据独立互不干扰
 python run_daily.py --no-push
 
 # 3) 启动 API（另开一个终端，同样先激活 venv）
@@ -269,16 +272,24 @@ HMAC-SHA256 + Base64 + URL 编码，拼 `timestamp`/`sign`），无需自己改�
 
 ## 定时任务落地（注意用 venv 的解释器）
 
-- **WorkBuddy 定时任务（推荐）**：建一条每天 07:30 的 recurring 自动化，prompt 里写清楚用 venv：
+标的库与招标信息是两套独立数据，定时采集有两种落地方式：
+
+- **方式 A — 一个常驻进程（推荐，最省事）**：只需拉起 `scheduler.py` 一个进程，它内部两个 job 在 **07:30 同一时刻并发触发**，各占一个 worker 线程、各起独立进程并行跑，互不阻塞：
+  - 07:30 标的库：`run_daily.py --only-listings`（只跑标的，跳过招标段）
+  - 07:30 招标：`run_bidding.py`（独立采招标 + 写缓存）
+  - 关闭时 `Ctrl+C` 会 `shutdown(wait=True)` 等两个采集跑完再退出。
   ```
-  cd C:\kwg\resource_alert\server && .venv\Scripts\python.exe run_daily.py
+  cd C:\kwg\resource_alert\server && .venv\Scripts\python.exe scheduler.py
   ```
-- **本机 Windows 任务计划程序**：程序填 `C:\kwg\resource_alert\server\.venv\Scripts\python.exe`，参数填 `run_daily.py`，起始目录填 `C:\kwg\resource_alert\server`。
-- **自有 Linux 服务器 cron**（部署时重建 venv）：
+- **方式 B — 系统 cron / WorkBuddy 配两条命令**（无常驻进程时）：两条都设 07:30，系统会让它们并发跑（等价于方式 A 的线程池并发）：
   ```
-  30 7 * * * cd /path/to/server && .venv/bin/python run_daily.py >> data/cron.log 2>&1
+  # 标的库（07:30）
+  30 7 * * * cd /path/to/server && .venv/bin/python run_daily.py --only-listings >> data/cron.log 2>&1
+  # 招标（07:30，与标的并发）
+  30 7 * * * cd /path/to/server && .venv/bin/python run_bidding.py >> data/bidding_cron.log 2>&1
   ```
-- **本地常驻（跨平台）**：先激活 venv，再 `python scheduler.py`（进程需常开）。
+  WorkBuddy 同理建两条 07:30 的 recurring 自动化，命令同上。
+- **手动一次性跑两者**：直接 `python run_daily.py`（不带 `--only-listings`），标的+招标一次跑完，适合临时补采。
 - **启动 FastAPI 给 App 拉数据**：同样必须用 venv 的 python，否则会用到系统里另一套包版本。
 
 ## 与已验证脚本的关系

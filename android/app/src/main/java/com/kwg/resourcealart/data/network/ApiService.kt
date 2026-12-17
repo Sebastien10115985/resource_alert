@@ -1,6 +1,9 @@
 package com.kwg.resourcealart.data.network
 
 import com.kwg.resourcealart.BuildConfig
+import com.kwg.resourcealart.data.model.BiddingNotice
+import com.kwg.resourcealart.data.model.BiddingPage
+import com.kwg.resourcealart.data.model.BiddingStats
 import com.kwg.resourcealart.data.model.ChangePage
 import com.kwg.resourcealart.data.model.Listing
 import com.kwg.resourcealart.data.model.PortalMeResponse
@@ -39,6 +42,24 @@ interface ApiService {
 
     @GET("api/stats")
     suspend fun stats(): Stats
+
+    // ---- 招标信息（独立于标的库）----
+    @GET("api/bidding/notices")
+    suspend fun biddingNotices(
+        @Query("domain") domain: String? = null,
+        @Query("source") source: String? = null,
+        @Query("fund_company") fundCompany: String? = null,
+        @Query("keyword") keyword: String? = null,
+        @Query("days") days: Int = 0,
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 50,
+    ): BiddingPage
+
+    @GET("api/bidding/notices/{id}")
+    suspend fun biddingDetail(@Path("id") id: String): BiddingNotice
+
+    @GET("api/bidding/stats")
+    suspend fun biddingStats(): BiddingStats
 
     // ---- 客户自助推送配置（配置码走请求头，不进 URL）----
     @GET("api/portal/me")
