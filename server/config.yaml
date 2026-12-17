@@ -262,14 +262,25 @@ bidding:
       request_interval_sec: 4.0
       pages: 1                   # 每个关键词只取前 N 页，避免高频
       keywords: [工业物联网, 信息化, 软件, 系统集成, 物联网, 基金, 信创]
+    bidding_jzcg:
+      enabled: true              # 人民银行集中采购中心 JSON 接口（实测可用，总行601+分支685条）
+      group: open
+      base: https://jzcg.pbc.gov.cn
+      request_interval_sec: 1.0
+      pages: 3                   # 每个类型取前 N 页，每页 20 条
+      page_size: 20
+      site_id: 9e9a312c-e98f-4516-95ff-74af73e2f6c4
+      channels:
+        "1": 4081b14c-c0a5-4585-ae0f-60c72b29beb0
+        "2": 4081b14c-c0a5-4585-ae0f-60c72b29beb0
+    # bidding_generic 曾用于 jzcg 首页（导航壳，无公告链接），已被 bidding_jzcg 取代
     bidding_generic:
-      enabled: true              # 通用静态页：人民银行集采中心（金融 IT 采购，最易抓）
+      enabled: false
       group: open
       request_interval_sec: 2.0
       notice_type: 采购公告
-      urls:
-        - https://jzcg.pbc.gov.cn/
-      link_contains: [jzcg.pbc.gov.cn, /Info/, /notice]
+      urls: []
+      link_contains: []
       purchaser: ""
     bidding_huaan:
       enabled: true              # 华安基金采购公示：标题+正文同页，实测可抓，覆盖基金/软件/工业物联网

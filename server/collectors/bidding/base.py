@@ -60,6 +60,7 @@ class BiddingBaseCollector(BaseCollector):
         purchaser: str = "", agency: str = "", budget_text: str = "",
         province: str = "", city: str = "", deadline: str = "",
         publish_date: str = "", content: str = "", raw: str = "",
+        external_id_override: str | None = None,
     ) -> BiddingNotice | None:
         """统一构造 + 领域打标 + 结果类过滤；不符合关注领域返回 None。"""
         title = clean_text(title)
@@ -68,7 +69,7 @@ class BiddingBaseCollector(BaseCollector):
         domains = classify_domains(title, content, purchaser)
         if not domains:
             return None
-        ext = hashlib.md5(href.encode("utf-8")).hexdigest()[:20]
+        ext = external_id_override or hashlib.md5(href.encode("utf-8")).hexdigest()[:20]
         return BiddingNotice(
             source=self.name,
             external_id=ext,

@@ -203,8 +203,18 @@ CREATE INDEX IF NOT EXISTS idx_bidding_domains ON bidding_notices(domains);
 
 ## 7. 待实测/未确认项（如实标注，不写成结论）
 
-> **编码落地与首次实测（2026-12-17）**：独立 Tab 全链路已编码完成（后台 Web「招标信息」Tab + App 第 4 个「招标」Tab + 独立表/采集器/API），详见 §9。
-> 首次在本机跑 `python run_bidding.py`：两个采集器均正常启动、优雅降级返回 0 条、无报错。**实测发现 ccgp 搜索页直连返回「频繁访问!中国政府采购网」限流页**（标题即为此），采集器已识别并记录为 `blocked`——这正是合规设计预期：不绕过、不硬闯。换用干净出口 IP / 降低频率 / 改走授权 API 后再评估。其余源需在可用网络环境下逐站实测校准选择器。
+### 7.1 逐源实测结论（2026-12-17，本机真实 HTTP 请求）
+
+| 源 | 实测 URL | HTTP / 返回 | 能否抓取 | 原因 |
+|---|---|---|---|---|
+| **华安基金** | `https://www.huaan.com.cn/purchase_disclosure.html` | 200，标题+正文同页 | ✅ 抓到 60 条 | `<a onclick="aClick(id)">标题</a>` + `<ul id=id>正文</ul>`，结构稳定 |
+| **人民银行集采 jzcg** | 接口 `https://jzcg.pbc.gov.cn/freecms/rest/v1/notice/selectInfoMoreChannel.do?siteId=9e9a312c-…&channel=4081b14c-…&purchasingtype=1&currPage=1&pageSize=20&noticeType=00101,001052,001053&selectTimeName=noticeTime` | 200，JSON，total=601（总行）/685（分支） | ✅ 抓到 33 条（首轮） | 已攻克：首页是导航壳无公告链接，真正的公告走这个前端 AJAX 接口，字段结构化（采购人/预算/代理/开标时间/详情 pageurl）。采集器 `collectors/bidding/jzcg.py` |
+| **中国政府采购网 ccgp** | `https://search.ccgp.gov.cn/bxsearch?searchtype=1&page_index=1&bidSort=0&pinMu=0&bidType=0&dbselect=bidx&kw=工业物联网` | 200 但标题=**「频繁访问!中国政府采购网」**；主站 `https://www.ccgp.gov.cn/` 返回 **403** | ❌ 0 条 | **本机出口 IP 被限流/封禁**，返回的是限流页而非搜索结果；采集器识别后优雅降级记 `blocked`，不绕过。这是最可能"换环境就能用"的源 |
+| jzcg 首页（旧方案） | `https://jzcg.pbc.gov.cn/` | 200 | ❌ 0 条 | 首页只有栏目导航链接（`/freecms/site/templet/...` 栏目入口），无具体公告；旧 `bidding_generic` 配了首页 + `link_contains` 过滤条件，全部落空——**这是之前只有华安一个源的直接原因**，已用上面的 jzcg 专用采集器取代 |
+
+> **结论**：之前"只有华安一个源"的根因是——① jzcg 只配了导航首页、没配真正的 JSON 接口；② ccgp 在本机被限流封 IP。本轮已修复①（新增 jzcg 接口采集器，抓到 33 条），②需换干净出口 IP / 用住宅代理 / 改走授权 API 才能解，按合规原则不硬闯验证码。
+>
+> 想人工核对 ccgp 限流：浏览器打开上面那个 `search.ccgp.gov.cn/bxsearch?...` URL，如果看到"频繁访问"提示，说明是同款 IP 限流；换个网络（如手机热点）再开通常会正常出搜索结果。
 
 1. ccgp `bxsearch` 的完整参数清单**无公开文档**，来自社区项目与页面实测，网站改版可能失效——上线前人工点选抓包复核一次。
 2. 移动 `api-sync-es/common` 的接口路径/参数来自社区 playwright 教程，老 TLS 直连可能失败——需在本机验证直连是否可行，不行再考虑 playwright（注意不绕验证码、不伪造身份）。
@@ -236,7 +246,7 @@ CREATE INDEX IF NOT EXISTS idx_bidding_domains ON bidding_notices(domains);
 |---|---|---|
 | `server/common.py` | 新增 `BiddingNotice` dataclass | 招标 Schema，与标的 `Listing` 并列，互不干扰 |
 | `server/db/store.py` | 新增 `bidding_notices` 表 + `upsert_bidding/bidding_notices/bidding_detail/bidding_stats` | 独立 CRUD，按 `(source, external_id)` 去重 |
-| `server/collectors/bidding/` | 新增子包：`base.py` / `filter.py` / `ccgp.py` / `generic.py` | 基类、领域打标与结果过滤、ccgp 采集器、通用静态页采集器 |
+| `server/collectors/bidding/` | 新增子包：`base.py` / `filter.py` / `ccgp.py` / `generic.py` / `huaan.py` / `jzcg.py` | 基类、领域打标与结果过滤、ccgp、通用静态页、华安基金、人民银行集采 JSON 接口采集器 |
 | `server/collectors/bidding/filter.py` | 领域关键词表 | 通信/软件/基金/工业物联网四类打标 + 中标/成交结果类剔除 |
 | `server/run_bidding.py` | 新增 | 招标专用采集入口（与 `run_daily.py` 解耦，不触发标的评分/推送） |
 | `server/api/bidding.py` | 新增 | 5 个只读 API（App 端 3 + 后台端 2），已注册到 `main.py` |

@@ -3,11 +3,13 @@
 from .ccgp import CcgpCollector
 from .generic import GenericBiddingCollector
 from .huaan import HuaanCollector
+from .jzcg import JzcgCollector
 
 REGISTRY = {
     "bidding_ccgp": CcgpCollector,
     "bidding_generic": GenericBiddingCollector,
     "bidding_huaan": HuaanCollector,
+    "bidding_jzcg": JzcgCollector,
 }
 
 
